@@ -4,7 +4,7 @@
 Create a virtual environment with Python 3.12 in Conda
 
 ```bash
-conda create -n final-finalProjectGo1 python=3.12
+conda create -n finalProjectGo1 python=3.12
 conda activate finalProjectGo1
 ```
 
