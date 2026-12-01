@@ -23,9 +23,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 xml_file = os.path.join(HERE, "unitree_go1", "scene.xml")
 
 class Go1Env(gym.Wrapper):
-    def __init__(self, env, action_scale=0.3, w_vel=4.0, w_up=0.5, w_lat=0.5,w_rate=0.02):
+    def __init__(self, env, action_scale=0.3, w_vel=4.0, w_up=0.5, w_lat=0.5,w_rate=0.02,tutorial_reward=False):
         super().__init__(env)
         self.u = env.unwrapped
+        self.tutorial_reward = tutorial_reward
         self.start_qpos = self.u.model.key_qpos[0].copy()    # standing pose from Menagerie
         self.start_ctrl = self.u.model.key_ctrl[0].copy()    # joint targets of that pose
         self.low, self.high = self.u.model.actuator_ctrlrange.T
@@ -41,7 +42,10 @@ class Go1Env(gym.Wrapper):
     def step(self, a):
         a = np.clip(a, -1.0, 1.0)
         target = np.clip(self.start_ctrl + self.action_scale * a, self.low, self.high)
-        obs, _, terminated, truncated, info = self.env.step(target)
+        obs, env_reward, terminated, truncated, info = self.env.step(target)
+
+        if self.tutorial_reward:
+            return obs, env_reward, terminated, truncated, info
 
         up_z = self.u.data.xmat[1][8]                       # trunk z-axis . world z-axis
         reward = (self.w_vel * info["x_velocity"]
@@ -54,12 +58,12 @@ class Go1Env(gym.Wrapper):
         terminated = terminated or up_z < 0.5 # cos(60)=0.5
         return obs, reward, terminated, truncated, info
 
-def make_env(render=False, **wrapper_kwargs):
+def make_env(render=False, tutorial_reward=False, **wrapper_kwargs):
     env = gym.make(
         "Ant-v5",
-        xml_file=xml_file,
-        forward_reward_weight=0,  # forward reward is computed in the wrapper
-        ctrl_cost_weight=0,       # CHANGE: ||a||^2 is not effort for position actuators
+        xml_file=xml_file,  # tutorial_reward keeps the tutorial's weights for ablation
+        forward_reward_weight=1 if tutorial_reward else 0,  # forward reward is computed in the wrapper
+        ctrl_cost_weight=0.05 if tutorial_reward else 0,    # CHANGE: ||a||^2 is not effort for position actuators
         contact_cost_weight=5e-4, # Kept the same as the 'Ant' environment
         healthy_reward=1,         # Kept the same as the 'Ant' environment
         main_body=1,              # Represents the "trunk" of the 'Go1' robot
@@ -71,7 +75,7 @@ def make_env(render=False, **wrapper_kwargs):
         max_episode_steps=1000,   # Kept at 1,000
         render_mode="rgb_array" if render else None,
     )
-    return Go1Env(env, **wrapper_kwargs)
+    return Go1Env(env, tutorial_reward=tutorial_reward, **wrapper_kwargs)
 
 ################################## PPO ##################################
 
@@ -351,7 +355,7 @@ num_envs = 16        # Number of environments running in parallel
 ################ EXPERIMENTS  ################
 RUNS = {
     "full":       dict(),                                  # main setting, w_vel = 4
-    "no_shaping": dict(w_up=0.0, w_lat=0.0, w_rate=0.0),   # ablation 1: no reward shaping
+    "no_shaping": dict(tutorial_reward=True),              # ablation 1: no reward shaping
     "w_vel1":     dict(w_vel=1.0),                         # ablation 2
     "w_vel2":     dict(w_vel=2.0),                         # ablation 2
 }

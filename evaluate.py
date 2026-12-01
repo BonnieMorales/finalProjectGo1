@@ -71,17 +71,21 @@ def record_video(run_name="full", seed=0, episode_seed=0, max_steps=1000, **came
 
 def plot_runs(run_names, title, file_name):
     """Learning curves, mean ± std over the seeds that have a log file."""
-    fig, ax = plt.subplots(1, 2, figsize=(13, 4))
+    fig, ax = plt.subplots(1, 3, figsize=(18, 4))
     for run_name in run_names:
         curves = [pd.read_csv(log_path(run_name, s)) for s in SEEDS if os.path.exists(log_path(run_name, s))]
         if not curves:
             continue
         grid = np.linspace(0, min(c["timestep"].max() for c in curves), 200)
-        for k, col in enumerate(["reward", "length"]):
+        for k, col in enumerate(["reward", "length", "velocity"]):
+            if any(col not in c for c in curves):
+                continue
             ys = np.array([np.interp(grid, c["timestep"], c[col].rolling(20, min_periods=1).mean()) for c in curves])
             ax[k].plot(grid, ys.mean(0), label=f"{run_name} ({len(curves)} seeds)")
             ax[k].fill_between(grid, ys.mean(0) - ys.std(0), ys.mean(0) + ys.std(0), alpha=0.25)
-    ax[0].set_ylabel("Average episode reward"); ax[1].set_ylabel("Average episode length")
+    ax[0].set_ylabel("Average episode reward")
+    ax[1].set_ylabel("Average episode length")
+    ax[2].set_ylabel("Average forward velocity (m/s)")
     for a in ax:
         a.set_xlabel("Timesteps"); a.grid(alpha=0.3); a.legend()
     fig.suptitle(title)

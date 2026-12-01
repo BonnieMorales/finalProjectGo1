@@ -25,19 +25,18 @@ def train(random_seed=0, env_kwargs={}, run_name="full"):
 
     start_time = datetime.now().replace(microsecond=0)
     log_f = open(log_f_name, "w+")
-    log_f.write('episode,timestep,reward,length\n')
-    print(
-        "===================================================================================================================")
+    log_f.write('episode,timestep,reward,length,velocity\n')
+    print("===================================================================================================================")
     print("Started training at (GMT) : ", start_time)
-    print(
-        "===================================================================================================================")
+    print("===================================================================================================================")
 
-    print_running_reward, print_running_episodes = 0, 0
-    log_running_reward, log_running_length, log_running_episodes = 0, 0, 0
+    print_running_reward, print_running_velocity,print_running_episodes = 0, 0, 0
+    log_running_reward, log_running_length, log_running_velocity,log_running_episodes = 0, 0, 0, 0
     time_step, i_episode = 0, 0
 
     ep_reward = np.zeros(num_envs)  # PARALLEL: current episode reward of each environment
     ep_length = np.zeros(num_envs)
+    ep_vx = np.zeros(num_envs)
 
     states, _ = envs.reset(seed=random_seed)
 
@@ -46,7 +45,7 @@ def train(random_seed=0, env_kwargs={}, run_name="full"):
 
         # select actions with policy (one per environment)
         actions = ppo_agent.select_action(states)
-        states, rewards, terminated, truncated, _ = envs.step(actions)
+        states, rewards, terminated, truncated, info = envs.step(actions)
         dones = terminated | truncated
 
         # saving rewards and is_terminals (one value per environment)
@@ -57,14 +56,23 @@ def train(random_seed=0, env_kwargs={}, run_name="full"):
         ep_reward += rewards
         ep_length += 1
 
+        vx = info["x_velocity"].copy()
+        if "final_info" in info:
+            done_mask = info["final_info"]["_x_velocity"]
+            vx[done_mask] = info["final_info"]["x_velocity"][done_mask]
+        ep_vx += vx
+
         # PARALLEL: an environment that finished an episode was already reset; record its episode
         for i in np.where(dones)[0]:
-            print_running_reward += ep_reward[i];
+            ep_velocity = ep_vx[i] / ep_length[i]
+            print_running_reward += ep_reward[i]
+            print_running_velocity += ep_velocity
             print_running_episodes += 1
-            log_running_reward += ep_reward[i];
-            log_running_length += ep_length[i];
+            log_running_reward += ep_reward[i]
+            log_running_length += ep_length[i]
+            log_running_velocity += ep_velocity
             log_running_episodes += 1
-            ep_reward[i], ep_length[i] = 0, 0
+            ep_reward[i], ep_length[i], ep_vx[i] = 0, 0, 0
             i_episode += 1
 
         # update PPO agent
@@ -77,18 +85,20 @@ def train(random_seed=0, env_kwargs={}, run_name="full"):
 
         # log in logging file
         if time_step % log_freq < num_envs and log_running_episodes > 0:
-            log_f.write('{},{},{},{}\n'.format(i_episode, time_step,
+            log_f.write('{},{},{},{},{}\n'.format(i_episode, time_step,
                                                round(log_running_reward / log_running_episodes, 4),
-                                               round(log_running_length / log_running_episodes, 1)))
+                                               round(log_running_length / log_running_episodes, 1),
+                                                  round(log_running_velocity / log_running_episodes, 4)))
             log_f.flush()
-            log_running_reward, log_running_length, log_running_episodes = 0, 0, 0
+            log_running_reward, log_running_length,log_running_velocity, log_running_episodes = 0, 0, 0, 0
 
         # printing average reward
         if time_step % print_freq < num_envs and print_running_episodes > 0:
-            print("Episode : {} \t Timestep : {} \t Average Reward : {:.2f} \t action_std : {} \t Time : {}".format(
+            print("Episode : {} \t Timestep : {} \t Average Reward : {:.2f} \t Velocity : {:.2f} m/s \t action_std : {} \t Time : {}".format(
                 i_episode, time_step, print_running_reward / print_running_episodes,
+                print_running_velocity / print_running_episodes,
                 ppo_agent.action_std, datetime.now().replace(microsecond=0) - start_time))
-            print_running_reward, print_running_episodes = 0, 0
+            print_running_reward, print_running_velocity, print_running_episodes = 0, 0, 0
 
         # save model weights
         if time_step % save_model_freq < num_envs:
