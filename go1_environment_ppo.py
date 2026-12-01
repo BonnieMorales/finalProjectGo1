@@ -208,9 +208,6 @@ class PPO:
             print("setting actor output action_std to : ", self.action_std)
         self.set_action_std(self.action_std)
 
-        print(
-            "-------------------------------------------------------------------------------------------------------------------")
-
     # Modified for PARALLEL implementation: states shape (num_envs, 115)
     def select_action(self, states):
         for s in states:
