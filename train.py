@@ -94,21 +94,22 @@ def train(random_seed=0, env_kwargs={}, run_name="full"):
 
         # printing average reward
         if time_step % print_freq < num_envs and print_running_episodes > 0:
+            print(
+                "--------------------------------------------------------------------------------------------------------------------------------------")
             print("Episode: {}\tTimestep: {}\tAverage Reward: {:.2f}\tVelocity: {:.2f} m/s\taction_std : {}\tTime : {}".format(
                 i_episode, time_step, print_running_reward / print_running_episodes,
                 print_running_velocity / print_running_episodes,
                 ppo_agent.action_std, datetime.now().replace(microsecond=0) - start_time))
             print_running_reward, print_running_velocity, print_running_episodes = 0, 0, 0
-
-        # save model weights
-        if time_step % save_model_freq < num_envs:
             print(
                 "--------------------------------------------------------------------------------------------------------------------------------------")
+        # save model weights
+        if time_step % save_model_freq < num_envs:
+            print("--------------------------------------------------------------------------------------------------------------------------------------")
             print("saving model at : " + ckpt_path)
             ppo_agent.save(ckpt_path)
             print("Elapsed Time  : ", datetime.now().replace(microsecond=0) - start_time)
-            print(
-                "--------------------------------------------------------------------------------------------------------------------------------------")
+            print("--------------------------------------------------------------------------------------------------------------------------------------")
 
     log_f.close()
     envs.close()
