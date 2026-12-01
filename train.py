@@ -26,9 +26,9 @@ def train(random_seed=0, env_kwargs={}, run_name="full"):
     start_time = datetime.now().replace(microsecond=0)
     log_f = open(log_f_name, "w+")
     log_f.write('episode,timestep,reward,length,velocity\n')
-    print("===================================================================================================================")
+    print("======================================================================================================================================")
     print("Started training at (GMT) : ", start_time)
-    print("===================================================================================================================")
+    print("======================================================================================================================================")
 
     print_running_reward, print_running_velocity,print_running_episodes = 0, 0, 0
     log_running_reward, log_running_length, log_running_velocity,log_running_episodes = 0, 0, 0, 0
