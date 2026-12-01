@@ -94,7 +94,7 @@ def train(random_seed=0, env_kwargs={}, run_name="full"):
 
         # printing average reward
         if time_step % print_freq < num_envs and print_running_episodes > 0:
-            print("Episode: {}\tTimestep: {}\tAverage Reward: {:.2f} \tVelocity: {:.2f} m/s\taction_std : {}\tTime : {}".format(
+            print("Episode: {} \t Timestep: {} \t Average Reward: {:.2f} \t Velocity: {:.2f} m/s \t action_std : {} \t Time : {}".format(
                 i_episode, time_step, print_running_reward / print_running_episodes,
                 print_running_velocity / print_running_episodes,
                 ppo_agent.action_std, datetime.now().replace(microsecond=0) - start_time))
