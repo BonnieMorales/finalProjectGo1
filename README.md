@@ -13,4 +13,25 @@ Install all the required libraries from the [requirements.txt](requirements.txt)
 pip install -r requirements.txt
 ```
 
-##
+## Training
+
+Training the main run for seed 0.
+```bash
+python train.py  
+```
+
+Training all 4 experiments for seeds [0,1,2]
+```bash
+python train.py --all 
+```
+
+## Evaluation
+Testing all the results. The code generates results.csv, plots in PPO_figs/, and videos in videos/
+```bash
+python evaluate.py  
+```
+
+One individual run can be tested as well
+```bash
+python evaluate.py  --run full --seed 0 
+```
