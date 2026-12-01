@@ -203,8 +203,8 @@ class PPO:
         # print( "--------------------------------------------------------------------------------------------------------------------------------------")
         self.action_std = self.action_std - action_std_decay_rate
         self.action_std = round(self.action_std, 4)
-        # if (self.action_std <= min_action_std):
-        #     self.action_std = min_action_std
+        if (self.action_std <= min_action_std):
+            self.action_std = min_action_std
         #     print("setting actor output action_std to min_action_std : ", self.action_std)
         # else:
         #     print("setting actor output action_std to : ", self.action_std)
