@@ -12,9 +12,9 @@ from torch.distributions import MultivariateNormal
 device = torch.device('cpu')
 torch.set_num_threads(1) # leave the CPU cores to the environment processes
 
-print("===================================================================================================================")
+print("======================================================================================================================================")
 print(f"Device set to : {device}")
-print("===================================================================================================================")
+print("======================================================================================================================================")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -200,8 +200,7 @@ class PPO:
         self.policy_old.set_action_std(new_action_std)
 
     def decay_action_std(self, action_std_decay_rate, min_action_std):
-        print(
-            "-------------------------------------------------------------------------------------------------------------------")
+        print("--------------------------------------------------------------------------------------------------------------------------------------")
 
         self.action_std = self.action_std - action_std_decay_rate
         self.action_std = round(self.action_std, 4)
@@ -211,6 +210,8 @@ class PPO:
         else:
             print("setting actor output action_std to : ", self.action_std)
         self.set_action_std(self.action_std)
+        print(
+            "--------------------------------------------------------------------------------------------------------------------------------------")
 
     # Modified for PARALLEL implementation: states shape (num_envs, 115)
     def select_action(self, states):

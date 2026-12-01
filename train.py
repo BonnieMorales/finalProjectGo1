@@ -94,7 +94,7 @@ def train(random_seed=0, env_kwargs={}, run_name="full"):
 
         # printing average reward
         if time_step % print_freq < num_envs and print_running_episodes > 0:
-            print("Episode : {} \t Timestep : {} \t Average Reward : {:.2f} \t Velocity : {:.2f} m/s \t action_std : {} \t Time : {}".format(
+            print("Episode: {}\tTimestep: {}\tAverage Reward: {:.2f}\tVelocity: {:.2f} m/s\taction_std : {}\tTime : {}".format(
                 i_episode, time_step, print_running_reward / print_running_episodes,
                 print_running_velocity / print_running_episodes,
                 ppo_agent.action_std, datetime.now().replace(microsecond=0) - start_time))
@@ -103,12 +103,12 @@ def train(random_seed=0, env_kwargs={}, run_name="full"):
         # save model weights
         if time_step % save_model_freq < num_envs:
             print(
-                "-------------------------------------------------------------------------------------------------------------------")
+                "--------------------------------------------------------------------------------------------------------------------------------------")
             print("saving model at : " + ckpt_path)
             ppo_agent.save(ckpt_path)
             print("Elapsed Time  : ", datetime.now().replace(microsecond=0) - start_time)
             print(
-                "-------------------------------------------------------------------------------------------------------------------")
+                "--------------------------------------------------------------------------------------------------------------------------------------")
 
     log_f.close()
     envs.close()
@@ -116,13 +116,13 @@ def train(random_seed=0, env_kwargs={}, run_name="full"):
 
     # print total training time
     print(
-        "===================================================================================================================")
+        "=======================================================================================================================================")
     end_time = datetime.now().replace(microsecond=0)
     print("Started training at (GMT) : ", start_time)
     print("Finished training at (GMT) : ", end_time)
     print("Total training time  : ", end_time - start_time)
     print(
-        "===================================================================================================================")
+        "======================================================================================================================================")
 
     return ppo_agent
 
