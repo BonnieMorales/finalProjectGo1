@@ -1,0 +1,6 @@
+torch
+gymnasium[mujoco]
+imageio
+imageio-ffmpeg
+pandas
+matplotlib
