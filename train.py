@@ -138,7 +138,7 @@ if __name__ == "__main__":
         for run_name, env_kwargs in RUNS.items():
             for s in SEEDS:
                 if not os.path.exists(checkpoint_path(run_name, s)):
-                    train(random_seed=s, **env_kwargs, run_name=run_name)
+                    train(random_seed=s, env_kwargs=env_kwargs, run_name=run_name)
     else:
         train(random_seed=args.seed, env_kwargs=RUNS[args.run], run_name=args.run)
 
