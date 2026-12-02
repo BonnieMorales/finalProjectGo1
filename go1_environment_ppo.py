@@ -358,7 +358,7 @@ RUNS = {
     "w_vel1":     dict(w_vel=1.0),                         # ablation 2
     "w_vel2":     dict(w_vel=2.0),                         # ablation 2
 }
-SEEDS = [0, 1, 2, 4, 5]
+SEEDS = [0, 1, 2, 3, 4]
 
 
 def checkpoint_path(run_name, seed):
