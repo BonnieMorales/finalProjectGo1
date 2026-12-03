@@ -10,7 +10,8 @@ def train(random_seed=0, env_kwargs={}, run_name="full"):
     np.random.seed(random_seed)
 
     # PARALLEL: num_envs copies of the environment, each in its own process
-    envs = gym.vector.AsyncVectorEnv([lambda: make_env(**env_kwargs) for _ in range(num_envs)],
+    env_kw, ppo_kw = split_kwargs(env_kwargs)
+    envs = gym.vector.AsyncVectorEnv([lambda: make_env(**env_kw) for _ in range(num_envs)],
                                      autoreset_mode=gym.vector.AutoresetMode.SAME_STEP)
 
     state_dim = envs.single_observation_space.shape[0]
@@ -20,8 +21,8 @@ def train(random_seed=0, env_kwargs={}, run_name="full"):
     ckpt_path = checkpoint_path(run_name, random_seed)
     print("logging at : " + log_f_name + " | saving to : " + ckpt_path)
 
-    ppo_agent = PPO(state_dim, action_dim, lr_actor, lr_critic, gamma, lam, K_epochs, eps_clip,
-                    action_std, minibatch_size)
+    ppo_agent = PPO(state_dim, action_dim, lr_actor, lr_critic, gamma,ppo_kw.get("lam", lam), K_epochs, eps_clip,
+                    action_std, minibatch_size,use_obs_norm=ppo_kw.get("use_obs_norm", True))
 
     start_time = datetime.now().replace(microsecond=0)
     log_f = open(log_f_name, "w+")

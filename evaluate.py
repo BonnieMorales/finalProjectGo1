@@ -5,30 +5,163 @@ import matplotlib.pyplot as plt
 
 from go1_environment_ppo import *
 
+
+def quat_to_rpy(q):
+    """MuJoCo quaternion [w, x, y, z] -> (roll, pitch, yaw) in radians."""
+    w, x, y, z = q
+    roll  = np.arctan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y))
+    pitch = np.arcsin(np.clip(2 * (w * y - z * x), -1.0, 1.0))
+    yaw   = np.arctan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+    return roll, pitch, yaw
+
 def test(run_name="full", seed=0, total_test_episodes=5):
-    env = make_env(**RUNS[run_name])
+    env_kw, _ = split_kwargs(RUNS[run_name])
+    # Disable DR during nominal evaluation so all policies are judged on the same nominal physics
+    env_kw.pop("friction_range", None)
+    env_kw.pop("mass_range", None)
+    env = make_env(**env_kw)
     agent = load_agent(run_name, seed)
 
-    rewards, lengths, speeds = [], [], []
+    u = env.unwrapped
+    total_mass = float(np.sum(u.model.body_mass))
+    dt = u.dt  # 0.05 s
+
+    metrics = {k: [] for k in ["reward", "length", "speed", "lat_drift",
+                               "rms_roll", "rms_pitch", "act_smooth", "cot"]}
+
     for ep in range(1, total_test_episodes + 1):
         state, _ = env.reset(seed=100 + ep)
-        ep_reward, vx = 0, []
+        x0 = float(u.data.qpos[0])
+        ep_reward, vx, rolls, pitches, y_abs, da_sq = 0.0, [], [], [], [], []
+        energy = 0.0
+        prev_a = None
+
         for t in range(1, max_ep_len + 1):
             with torch.no_grad():
                 action = agent.policy_old.actor(torch.FloatTensor(agent.obs_norm(state))).numpy()  # mean action
             state, reward, terminated, truncated, info = env.step(action)
+
             ep_reward += reward
+            vx.append(info["x_velocity"])
+            y_abs.append(abs(float(u.data.qpos[1])))
+
+            roll, pitch, _ = quat_to_rpy(u.data.qpos[3:7])
+            rolls.append(roll)
+            pitches.append(pitch)
+
+            if prev_a is not None:
+                da_sq.append(float(np.mean((action - prev_a) ** 2)))
+            prev_a = action.copy()
+
+            # Mechanical work: sum(|tau_i * qdot_i|) * dt
+            tau = u.data.actuator_force[:12]
+            qdot = u.data.qvel[6:18]
+            energy += float(np.sum(np.abs(tau * qdot))) * dt
+
+            if terminated or truncated:
+                break
+        dx = max(float(u.data.qpos[0]) - x0, 1e-3)
+        cot = energy / (total_mass * 9.81 * dx)
+
+        metrics["reward"].append(ep_reward)
+        metrics["length"].append(t)
+        metrics["speed"].append(np.mean(vx))
+        metrics["lat_drift"].append(np.mean(y_abs))
+        metrics["rms_roll"].append(np.degrees(np.sqrt(np.mean(np.square(rolls)))))
+        metrics["rms_pitch"].append(np.degrees(np.sqrt(np.mean(np.square(pitches)))))
+        metrics["act_smooth"].append(np.mean(da_sq) if da_sq else 0.0)
+        metrics["cot"].append(cot)
+    env.close()
+    no_fall = float(np.mean(np.array(metrics["length"]) == max_ep_len))
+    print(f"{run_name:>11} s{seed} | v={np.mean(metrics['speed']):.2f} m/s | "
+          f"no_fall={no_fall * 100:3.0f}% | |y|={np.mean(metrics['lat_drift']):.2f}m | "
+          f"roll={np.mean(metrics['rms_roll']):.1f}° | smooth={np.mean(metrics['act_smooth']):.4f} | "
+          f"CoT={np.mean(metrics['cot']):.2f}")
+
+    out = dict(run=run_name, seed=seed, no_fall=no_fall)
+    out.update({k: float(np.mean(v)) for k, v in metrics.items()})
+    return out
+
+def eval_perturbed(run_name, seed, friction_scale=1.0, extra_mass=0.0,
+                   push_vel=0.0, push_interval=100, n_episodes=5):
+    env_kw, _ = split_kwargs(RUNS[run_name])
+    env_kw.pop("friction_range", None)
+    env_kw.pop("mass_range", None)
+    env = make_env(**env_kw)
+    agent = load_agent(run_name, seed)
+    u = env.unwrapped
+
+    # Apply perturbation to nominal physics
+    u.model.geom_friction[:, 0] = env.base_friction[:, 0] * friction_scale
+    u.model.body_mass[1] = env.base_trunk_mass + extra_mass
+
+    lengths, speeds = [], []
+    for ep in range(1, n_episodes + 1):
+        state, _ = env.reset(seed=200 + ep)
+        vx = []
+        for t in range(1, max_ep_len + 1):
+            if push_vel > 0.0 and t % push_interval == 0:
+                sign = 1.0 if (t // push_interval) % 2 == 0 else -1.0
+                u.data.qvel[1] += sign * push_vel  # lateral velocity impulse (m/s)
+            with torch.no_grad():
+                action = agent.policy_old.actor(torch.FloatTensor(agent.obs_norm(state))).numpy()
+            state, _, terminated, truncated, info = env.step(action)
             vx.append(info["x_velocity"])
             if terminated or truncated:
                 break
-        rewards.append(ep_reward); lengths.append(t); speeds.append(np.mean(vx))
+        lengths.append(t)
+        speeds.append(np.mean(vx))
+
     env.close()
-    print(f"{run_name:>10} seed {seed} | reward {np.mean(rewards):8.1f} | length {np.mean(lengths):6.0f} | "
-          f"speed {np.mean(speeds):.2f} m/s | no fall {np.mean(np.array(lengths) == max_ep_len) * 100:.0f}%")
-    return dict(run=run_name, seed=seed, reward=np.mean(rewards), length=np.mean(lengths),
-                speed=np.mean(speeds), no_fall=np.mean(np.array(lengths) == max_ep_len))
+    return float(np.mean(np.array(lengths) == max_ep_len)), float(np.mean(speeds))
 
 
+def run_robustness_suite(run_names=("full", "no_shaping", "w_vel1", "full_dr"), seeds=(0, 1, 2)):
+    sweeps = {
+        "push_vel":       ("External Push (m/s)",     [0.0, 0.5, 1.0, 1.5, 2.0]),
+        "friction_scale": ("Friction Multiplier",     [0.3, 0.5, 0.75, 1.0, 1.5]),
+        "extra_mass":     ("Added Trunk Payload (kg)", [0.0, 1.0, 2.0, 3.0, 5.0]),
+    }
+
+    rows = []
+    for run_name in run_names:
+        avail_seeds = [s for s in seeds if os.path.exists(checkpoint_path(run_name, s))]
+        if not avail_seeds:
+            continue
+        for param, (_, values) in sweeps.items():
+            for val in values:
+                kw = {param: val}
+                for s in avail_seeds:
+                    surv, spd = eval_perturbed(run_name, s, **kw)
+                    rows.append(dict(run=run_name, seed=s, sweep=param, value=val,
+                                     survival=surv, speed=spd))
+
+    df = pd.DataFrame(rows)
+    df.to_csv("robustness.csv", index=False)
+
+    # Plot survival rate across all 3 perturbations
+    fig, axes = plt.subplots(1, 3, figsize=(16, 4), sharey=True)
+    for ax, (param, (xlabel, _)) in zip(axes, sweeps.items()):
+        sub = df[df["sweep"] == param]
+        for run_name in run_names:
+            rsub = sub[sub["run"] == run_name]
+            if rsub.empty:
+                continue
+            g = rsub.groupby("value")["survival"].agg(["mean", "std"]).reset_index()
+            ax.plot(g["value"], g["mean"] * 100, marker="o", label=run_name)
+            ax.fill_between(g["value"],
+                            np.clip((g["mean"] - g["std"]) * 100, 0, 100),
+                            np.clip((g["mean"] + g["std"]) * 100, 0, 100), alpha=0.2)
+        ax.set_xlabel(xlabel)
+        ax.grid(alpha=0.3)
+        ax.legend()
+    axes[0].set_ylabel("No-Fall Survival Rate (%)")
+    fig.suptitle("Zero-Shot Robustness Evaluation")
+    plt.tight_layout()
+    os.makedirs("PPO_figs", exist_ok=True)
+    plt.savefig("PPO_figs/robustness.png", dpi=150)
+    plt.close()
+    print("saved robustness.csv and PPO_figs/robustness.png")
 
 ##################### Rendering and plots ######################
 class FollowCamera(gym.Wrapper):
@@ -101,9 +234,12 @@ if __name__ == "__main__":
     parser.add_argument("--run", choices=list(RUNS))
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--no-video", action="store_true")
+    parser.add_argument("--robustness", action="store_true")
     args = parser.parse_args()
 
-    if args.run:
+    if args.robustness:
+        run_robustness_suite()
+    elif args.run:
         test(args.run, args.seed)
         if not args.no_video:
             record_video(args.run, args.seed)
@@ -119,6 +255,8 @@ if __name__ == "__main__":
         plot_runs(["full"], "PPO on Go1", "learning_curve_full")
         plot_runs(["full", "no_shaping"], "Ablation 1: reward shaping", "ablation_shaping")
         plot_runs(["w_vel1", "w_vel2", "full"], "Ablation 2: forward-velocity weight (full = w_vel 4)", "ablation_w_vel")
+        plot_runs(["full", "no_obs_norm"], "Ablation 3: observation normalization", "ablation_obs_norm")
+        plot_runs(["full", "full_dr"], "Nominal vs. Domain Randomization", "ablation_dr")
 
         # 3) one video per run (seed 0)
         if not args.no_video:

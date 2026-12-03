@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 xml_file = os.path.join(HERE, "unitree_go1", "scene.xml")
 
 class Go1Env(gym.Wrapper):
-    def __init__(self, env, action_scale=0.3, w_vel=4.0, w_up=0.5, w_lat=0.5,w_rate=0.02,tutorial_reward=False):
+    def __init__(self, env, action_scale=0.3, w_vel=4.0, w_up=0.5, w_lat=0.5,w_rate=0.02,tutorial_reward=False,friction_range=None, mass_range= None):
         super().__init__(env)
         self.u = env.unwrapped
         self.tutorial_reward = tutorial_reward
@@ -34,10 +34,25 @@ class Go1Env(gym.Wrapper):
         self.w_vel, self.w_up, self.w_lat, self.w_rate = w_vel, w_up, w_lat, w_rate
         self.action_space = gym.spaces.Box(-1.0, 1.0, (12,), np.float32)
 
+        # nominal physics for domain randomization & robustness sweeps
+        self.base_friction = self.u.model.geom_friction.copy()
+        self.base_trunk_mass = float(self.u.model.body_mass[1])
+        self.friction_range = friction_range  # (0.4, 1.2) multiplier
+        self.mass_range = mass_range  # (-1.0, 3.0) kg delta
+
     def reset(self, **kwargs):
         self.u.init_qpos[:] = self.start_qpos                # Ant-v5 adds reset noise around init_qpos
         self.prev_a = np.zeros(12)
-        return self.env.reset(**kwargs)
+        obs, info = self.env.reset(**kwargs)
+
+        if self.friction_range is not None:
+            scale = self.u.np_random.uniform(*self.friction_range)
+            self.u.model.geom_friction[:, 0] = self.base_friction[:, 0] * scale
+        if self.mass_range is not None:
+            dm = self.u.np_random.uniform(*self.mass_range)
+            self.u.model.body_mass[1] = self.base_trunk_mass + dm
+
+        return obs, info
 
     def step(self, a):
         a = np.clip(a, -1.0, 1.0)
@@ -99,6 +114,17 @@ class RolloutBuffer:
         del self.is_terminals[:]
 
 # ----------------- Normalizing observations -----------------
+class IdentityNorm:
+    def __init__(self, dim):
+        self.mean = np.zeros(dim)
+        self.var = np.ones(dim)
+
+    def update(self, x):
+        pass
+
+    def __call__(self, x):
+        return np.asarray(x, dtype=np.float32)
+
 class RunningNorm:
     def __init__(self, dim):
         self.mean = np.zeros(dim)
@@ -170,7 +196,7 @@ class ActorCritic(nn.Module):
 
 class PPO:
     def __init__(self, state_dim, action_dim, lr_actor, lr_critic, gamma, lam, K_epochs, eps_clip, action_std_init=0.6,
-                 minibatch_size=500):
+                 minibatch_size=500, use_obs_norm=True):
 
         self.action_std = action_std_init
 
@@ -181,7 +207,8 @@ class PPO:
         self.minibatch_size = minibatch_size
 
         self.buffer = RolloutBuffer()
-        self.obs_norm = RunningNorm(state_dim)
+        self.use_obs_norm = use_obs_norm
+        self.obs_norm = RunningNorm(state_dim) if use_obs_norm else IdentityNorm(state_dim)
 
         self.policy = ActorCritic(state_dim, action_dim, action_std_init).to(device)
         self.optimizer = torch.optim.Adam([
@@ -310,12 +337,15 @@ class PPO:
 
     def save(self, checkpoint_path):
         torch.save({'policy': self.policy_old.state_dict(),
-                    'obs_mean': self.obs_norm.mean, 'obs_var': self.obs_norm.var}, checkpoint_path)
+                    'obs_mean': self.obs_norm.mean, 'obs_var': self.obs_norm.var,
+                    'use_obs_norm': self.use_obs_norm}, checkpoint_path)
 
     def load(self, checkpoint_path):
         ckpt = torch.load(checkpoint_path, map_location=device, weights_only=False)
         self.policy_old.load_state_dict(ckpt['policy'])
         self.policy.load_state_dict(ckpt['policy'])
+        self.use_obs_norm = ckpt.get('use_obs_norm', True)  # backward-compatible
+        self.obs_norm = RunningNorm(len(ckpt['obs_mean'])) if self.use_obs_norm else IdentityNorm(len(ckpt['obs_mean']))
         self.obs_norm.mean, self.obs_norm.var = ckpt['obs_mean'], ckpt['obs_var']
 
 
@@ -357,9 +387,18 @@ RUNS = {
     "no_shaping": dict(tutorial_reward=True),              # ablation 1: no reward shaping
     "w_vel1":     dict(w_vel=1.0),                         # ablation 2
     "w_vel2":     dict(w_vel=2.0),                         # ablation 2
+    "no_obs_norm": dict(use_obs_norm=False),                                    # 2B2
+    "full_dr":     dict(friction_range=(0.4, 1.2), mass_range=(-1.0, 3.0)),
 }
+
+PPO_KEYS = {"use_obs_norm", "lam"}
+
 SEEDS = [0, 1, 2, 3, 4]
 
+def split_kwargs(cfg):
+    ppo_kw = {k: v for k, v in cfg.items() if k in PPO_KEYS}
+    env_kw = {k: v for k, v in cfg.items() if k not in PPO_KEYS}
+    return env_kw, ppo_kw
 
 def checkpoint_path(run_name, seed):
     return f"PPO_preTrained/PPO_{env_name}_{run_name}_seed{seed}.pth"
