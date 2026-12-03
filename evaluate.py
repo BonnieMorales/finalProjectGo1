@@ -116,7 +116,7 @@ def eval_perturbed(run_name, seed, friction_scale=1.0, extra_mass=0.0,
     return float(np.mean(np.array(lengths) == max_ep_len)), float(np.mean(speeds))
 
 
-def run_robustness_suite(run_names=("full", "no_shaping", "w_vel1", "full_dr"), seeds=(0, 1, 2)):
+def run_robustness_suite(run_names=("full", "no_shaping", "w_vel1", "full_dr"), seeds=SEEDS):
     sweeps = {
         "push_vel":       ("External Push (m/s)",     [0.0, 0.5, 1.0, 1.5, 2.0]),
         "friction_scale": ("Friction Multiplier",     [0.3, 0.5, 0.75, 1.0, 1.5]),
@@ -181,7 +181,10 @@ class FollowCamera(gym.Wrapper):
 
 
 def record_video(run_name="full", seed=0, episode_seed=0, max_steps=1000, **camera_kwargs):
-    env = FollowCamera(make_env(render=True, **RUNS[run_name]), **camera_kwargs)
+    env_kw, _ = split_kwargs(RUNS[run_name])
+    env_kw.pop("friction_range", None)
+    env_kw.pop("mass_range", None)
+    env = FollowCamera(make_env(render=True, **env_kw), **camera_kwargs)
     agent = load_agent(run_name, seed)
 
     state, _ = env.reset(seed=episode_seed)
