@@ -498,6 +498,139 @@ def plot_robustness_detailed(csv_path="robustness.csv"):
     plt.close()
     print("saved", out)
 
+def rollout_perturbed_trajectory(
+    run_name,
+    seed,
+    extra_mass=0.0,
+    push_vel=0.0,
+    friction_scale=1.0,
+    push_interval=100,
+    episode_seed=201,
+):
+    """Roll out a deterministic policy under physics perturbations and record (x, y).
+
+    Args:
+        run_name: Key in RUNS.
+        seed: Training seed index.
+        extra_mass: Added trunk mass in kg.
+        push_vel: Alternating lateral velocity impulse in m/s.
+        friction_scale: Multiplier applied to all geom friction coefficients.
+        push_interval: Steps between lateral pushes.
+        episode_seed: Reset seed (201 matches the first eval_perturbed episode).
+
+    Returns:
+        Tuple of (xs, ys, fell, push_pts) where push_pts is a list of (x, y)
+        coordinates where impulses were applied.
+    """
+    env_kw, _ = split_kwargs(RUNS[run_name])
+    env_kw.pop("friction_range", None)
+    env_kw.pop("mass_range", None)
+
+    env = make_env(**env_kw)
+    agent = load_agent(run_name, seed)
+    u = env.unwrapped
+
+    # Apply perturbation to nominal physics (env is Go1Env)
+    u.model.geom_friction[:, 0] = env.base_friction[:, 0] * friction_scale
+    u.model.body_mass[1] = env.base_trunk_mass + extra_mass
+
+    state, _ = env.reset(seed=episode_seed)
+    xs = [float(u.data.qpos[0])]
+    ys = [float(u.data.qpos[1])]
+    push_pts = []
+    fell = False
+
+    for t in range(1, max_ep_len + 1):
+        if push_vel > 0.0 and t % push_interval == 0:
+            sign = 1.0 if (t // push_interval) % 2 == 0 else -1.0
+            u.data.qvel[1] += sign * push_vel
+            push_pts.append((float(u.data.qpos[0]), float(u.data.qpos[1])))
+
+        with torch.no_grad():
+            obs_t = torch.FloatTensor(agent.obs_norm(state))
+            action = agent.policy_old.actor(obs_t).numpy()
+
+        state, _, terminated, truncated, _ = env.step(action)
+        xs.append(float(u.data.qpos[0]))
+        ys.append(float(u.data.qpos[1]))
+
+        if terminated:
+            fell = True
+            break
+        if truncated:
+            break
+
+    env.close()
+    return np.array(xs), np.array(ys), fell, push_pts
+
+
+def plot_robustness_trajectories(
+    run_names=("full", "full_dr", "w_vel1", "no_shaping"),
+    episode_seed=201,
+    out_name="fig7_robustness_trajectories_2d.png",
+):
+    """Plot 3-panel top-down 2D trajectories under payload, push, and friction tests."""
+    scenarios = [
+        ("Added Payload (+2.0 kg)",       dict(extra_mass=2.0)),
+        ("Lateral Push (1.0 m/s)",        dict(push_vel=1.0)),
+        ("Slippery Floor (0.5× Friction)", dict(friction_scale=0.5)),
+    ]
+
+    fig, axes = plt.subplots(1, 3, figsize=(16.5, 4.8), sharey=True)
+
+    for idx, (ax, (title, pert_kw)) in enumerate(zip(axes, scenarios)):
+        ax.axhspan(
+            -1.0, 1.0, color="#EAEAEA", alpha=0.6, zorder=0,
+            label="±1 m corridor" if idx == 0 else None,
+        )
+        ax.axhline(0.0, color="#555555", linestyle=":", linewidth=1.0, zorder=1)
+
+        for run_name in run_names:
+            color = STYLE[run_name]["color"]
+            label_used = False
+            for s in SEEDS:
+                if not os.path.exists(checkpoint_path(run_name, s)):
+                    continue
+                xs, ys, fell, _ = rollout_perturbed_trajectory(
+                    run_name, s, episode_seed=episode_seed, **pert_kw
+                )
+                lbl = STYLE[run_name]["label"] if (idx == 0 and not label_used) else None
+                ax.plot(xs, ys, color=color, linewidth=1.8, alpha=0.82, label=lbl, zorder=3)
+                label_used = True
+
+                marker = "x" if fell else "^"
+                ax.scatter(
+                    xs[-1], ys[-1], color=color, marker=marker, s=50,
+                    linewidths=1.6, zorder=4,
+                )
+
+        ax.scatter(
+            [0], [0], color="black", marker="o", s=45, zorder=5,
+            label="Start (0, 0)" if idx == 0 else None,
+        )
+        ax.set_title(title)
+        ax.set_xlabel("Forward Distance x (m)")
+        ax.grid(True)
+
+    axes[0].set_ylabel("Lateral Position y (m)")
+
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(
+        handles, labels, loc="upper center", ncol=len(labels),
+        bbox_to_anchor=(0.5, 1.03), frameon=True, fontsize=9.5,
+    )
+    fig.suptitle(
+        "Robustness Top-Down 2D Trajectories (All 5 Seeds | ▲ = 1000 steps, × = Fall)",
+        fontsize=13,
+        fontweight="bold",
+        y=1.09,
+    )
+    plt.tight_layout()
+    out = os.path.join(OUT_DIR, out_name)
+    plt.savefig(out)
+    plt.close()
+    print("saved", out)
+
 
 if __name__ == "__main__":
     os.makedirs(OUT_DIR, exist_ok=True)
@@ -512,6 +645,13 @@ if __name__ == "__main__":
     plot_ablation_metrics(df_results)
     plot_pareto_tradeoffs(df_results)
     plot_ablation_learning_curves()
+
+    plot_robustness_trajectories()
+    # Optional cleaner 2-policy version specifically for your DR slide:
+    plot_robustness_trajectories(
+        run_names=("full", "full_dr"),
+        out_name="fig7b_dr_vs_full_trajectories_2d.png",
+    )
 
     if os.path.exists("robustness.csv"):
         plot_robustness_detailed("robustness.csv")
