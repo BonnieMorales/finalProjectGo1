@@ -204,6 +204,42 @@ def record_video(run_name="full", seed=0, episode_seed=0, max_steps=1000, **came
     print("saved", video_path)
     return video_path
 
+def record_perturbed_video(run_name="full", seed=0, extra_mass=0.0, push_vel=0.0,
+                           friction_scale=1.0, push_interval=100,
+                           episode_seed=201, max_steps=1000, **camera_kwargs):
+    """Record a deterministic rollout under mass, push, or friction perturbations."""
+    env_kw, _ = split_kwargs(RUNS[run_name])
+    env_kw.pop("friction_range", None)
+    env_kw.pop("mass_range", None)
+    env = FollowCamera(make_env(render=True, **env_kw), **camera_kwargs)
+    agent = load_agent(run_name, seed)
+    u = env.unwrapped
+
+    # env.env is Go1Env (holds base_friction and base_trunk_mass)
+    u.model.geom_friction[:, 0] = env.env.base_friction[:, 0] * friction_scale
+    u.model.body_mass[1] = env.env.base_trunk_mass + extra_mass
+
+    state, _ = env.reset(seed=episode_seed)
+    frames = [env.render()]
+    for t in range(1, max_steps + 1):
+        if push_vel > 0.0 and t % push_interval == 0:
+            sign = 1.0 if (t // push_interval) % 2 == 0 else -1.0
+            u.data.qvel[1] += sign * push_vel
+        with torch.no_grad():
+            action = agent.policy_old.actor(torch.FloatTensor(agent.obs_norm(state))).numpy()
+        state, _, terminated, truncated, _ = env.step(action)
+        frames.append(env.render())
+        if terminated or truncated:
+            break
+    env.close()
+
+    os.makedirs("video", exist_ok=True)
+    tag = f"m{extra_mass}_p{push_vel}_f{friction_scale}"
+    video_path = f"video/Go1_{run_name}_s{seed}_{tag}.mp4"
+    imageio.mimsave(video_path, frames, fps=20)
+    print("saved", video_path)
+    return video_path
+
 
 def plot_runs(run_names, title, file_name):
     """Learning curves, mean ± std over the seeds that have a log file."""
@@ -238,30 +274,44 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--no-video", action="store_true")
     parser.add_argument("--robustness", action="store_true")
+    parser.add_argument("--perturbed-video", action="store_true",
+                        help="record a video with custom mass/push/friction perturbations")
+    parser.add_argument("--extra-mass", type=float, default=0.0)
+    parser.add_argument("--push-vel", type=float, default=0.0)
+    parser.add_argument("--friction-scale", type=float, default=1.0)
+    parser.add_argument("--episode-seed", type=int, default=201)
     args = parser.parse_args()
 
     if args.robustness:
         run_robustness_suite()
+    elif args.perturbed_video:
+        if not args.run:
+            raise ValueError("Specify --run when using --perturbed-video.")
+        record_perturbed_video(
+            run_name=args.run,
+            seed=args.seed,
+            extra_mass=args.extra_mass,
+            push_vel=args.push_vel,
+            friction_scale=args.friction_scale,
+            episode_seed=args.episode_seed,
+        )
     elif args.run:
         test(args.run, args.seed)
         if not args.no_video:
             record_video(args.run, args.seed)
     else:
-        # 1) test every trained run (forward speed is the fair metric: each run has its own reward)
         results = [test(r, s) for r in RUNS for s in SEEDS if os.path.exists(checkpoint_path(r, s))]
         df = pd.DataFrame(results)
         df.to_csv("results.csv", index=False)
         print("\nMean over seeds:")
         print(df.groupby("run")[["speed", "length", "no_fall", "reward"]].agg(["mean", "std"]).round(2))
 
-        # 2) learning curves
         plot_runs(["full"], "PPO on Go1", "learning_curve_full")
         plot_runs(["full", "no_shaping"], "Ablation 1: reward shaping", "ablation_shaping")
         plot_runs(["w_vel1", "w_vel2", "full"], "Ablation 2: forward-velocity weight (full = w_vel 4)", "ablation_w_vel")
         plot_runs(["full", "no_obs_norm"], "Ablation 3: observation normalization", "ablation_obs_norm")
         plot_runs(["full", "full_dr"], "Nominal vs. Domain Randomization", "ablation_dr")
 
-        # 3) one video per run (seed 0)
         if not args.no_video:
             for r in RUNS:
                 if os.path.exists(checkpoint_path(r, 0)):

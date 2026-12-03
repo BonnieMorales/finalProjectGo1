@@ -1,4 +1,4 @@
-"""Generate publication-quality figures and 2D trajectories for the Go1 PPO project."""
+"""Generate publication-quality figures, 2D trajectories, and robustness plots for Go1 PPO."""
 
 import os
 import numpy as np
@@ -48,6 +48,25 @@ def configure_matplotlib():
         "savefig.dpi": 300,
         "savefig.bbox": "tight",
     })
+
+
+def clamp_yerr(means, stds, low=0.0, high=100.0):
+    """Clamp symmetric error bars so mean ± std stays within [low, high].
+
+    Args:
+        means: Sequence or array of mean values.
+        stds: Sequence or array of standard deviations.
+        low: Minimum valid value for the metric.
+        high: Maximum valid value for the metric.
+
+    Returns:
+        2D array of shape (2, N) with [lower_err, upper_err] for Matplotlib yerr.
+    """
+    means = np.asarray(means, dtype=float)
+    stds = np.asarray(stds, dtype=float)
+    lower = np.minimum(stds, np.maximum(means - low, 0.0))
+    upper = np.minimum(stds, np.maximum(high - means, 0.0))
+    return np.vstack([lower, upper])
 
 
 def rollout_trajectory(run_name, seed, episode_seed=101):
@@ -115,7 +134,6 @@ def plot_2d_trajectories(episode_seed=101):
                 ax.plot(xs, ys, color=color, linewidth=2.0, alpha=0.85, label=lbl, zorder=3)
                 label_used = True
 
-                # Mark endpoint: 'x' if robot fell, '^' if survived full 1000 steps
                 marker = "x" if fell else "^"
                 ax.scatter(
                     xs[-1], ys[-1], color=color, marker=marker, s=55,
@@ -179,7 +197,6 @@ def plot_main_shaping_vs_noshaping(df):
     fig = plt.figure(figsize=(14, 7.5))
     gs = fig.add_gridspec(2, 4, height_ratios=[1.15, 1.0], hspace=0.38, wspace=0.35)
 
-    # Top row: reward-invariant learning curves
     ax_v = fig.add_subplot(gs[0, 0:2])
     ax_l = fig.add_subplot(gs[0, 2:4])
     _plot_curve_panel(ax_v, ["full", "no_shaping"], "velocity", "Forward Velocity (m/s)")
@@ -187,14 +204,13 @@ def plot_main_shaping_vs_noshaping(df):
     _plot_curve_panel(ax_l, ["full", "no_shaping"], "length", "Episode Length (steps)")
     ax_l.set_title("Training Survival Length")
 
-    # Bottom row: evaluation metrics with individual seed dots
     sub = df[df["run"].isin(["full", "no_shaping"])].copy()
     sub["no_fall_pct"] = sub["no_fall"] * 100.0
     metric_specs = [
-        ("speed",       "Forward Speed (m/s)",     "Speed (higher = faster)"),
+        ("speed",       "Forward Speed (m/s)",        "Speed (higher = faster)"),
         ("lat_drift",   "Mean Lateral Drift |y| (m)", "Straightness (lower = better)"),
-        ("no_fall_pct", "No-Fall Survival (%)",    "Reliability (higher = better)"),
-        ("act_smooth",  "Action Smoothness (Δa²)", "Smoothness (lower = better)"),
+        ("no_fall_pct", "No-Fall Survival (%)",       "Reliability (higher = better)"),
+        ("act_smooth",  "Action Smoothness (Δa²)",    "Smoothness (lower = better)"),
     ]
 
     runs_order = ["full", "no_shaping"]
@@ -207,8 +223,13 @@ def plot_main_shaping_vs_noshaping(df):
         stds = [sub[sub["run"] == r][col].std() for r in runs_order]
         colors = [STYLE[r]["color"] for r in runs_order]
 
+        if col == "no_fall_pct":
+            yerr = clamp_yerr(means, stds, 0.0, 100.0)
+        else:
+            yerr = clamp_yerr(means, stds, 0.0, np.inf)
+
         ax.bar(
-            [0, 1], means, yerr=stds, capsize=5, width=0.55,
+            [0, 1], means, yerr=yerr, capsize=5, width=0.55,
             color=colors, alpha=0.8, edgecolor="black", linewidth=0.8,
             error_kw={"linewidth": 1.3},
         )
@@ -223,6 +244,8 @@ def plot_main_shaping_vs_noshaping(df):
         ax.set_xticklabels(short_labels)
         ax.set_ylabel(ylabel)
         ax.set_title(title, fontsize=10.5)
+        if col == "no_fall_pct":
+            ax.set_ylim(0, 108)
         ax.grid(True, axis="y")
 
     fig.suptitle(
@@ -239,7 +262,10 @@ def plot_main_shaping_vs_noshaping(df):
 
 def plot_ablation_metrics(df):
     """6-panel bar + seed-scatter comparison across all runs in results.csv."""
-    runs_order = [r for r in ["full", "full_dr", "w_vel1", "w_vel2", "no_shaping", "no_obs_norm"] if r in df["run"].unique()]
+    runs_order = [
+        r for r in ["full", "full_dr", "w_vel1", "w_vel2", "no_shaping", "no_obs_norm"]
+        if r in df["run"].unique()
+    ]
     short_names = {
         "full": "full",
         "full_dr": "full_dr",
@@ -269,11 +295,14 @@ def plot_ablation_metrics(df):
 
         if agg == "mean":
             heights = [df[df["run"] == r][col].mean() for r in runs_order]
-            errs = [df[df["run"] == r][col].std() for r in runs_order]
+            stds = [df[df["run"] == r][col].std() for r in runs_order]
+            hi = 100.0 if col == "no_fall_pct" else np.inf
+            errs = clamp_yerr(heights, stds, 0.0, hi)
             ax.bar(x, heights, yerr=errs, capsize=4, color=colors, alpha=0.82,
                    edgecolor="black", linewidth=0.8)
+            if col == "no_fall_pct":
+                ax.set_ylim(0, 108)
         else:
-            # Median + IQR for CoT so single early-fall outliers don't distort the bar
             heights = [df[df["run"] == r][col].median() for r in runs_order]
             q25 = [df[df["run"] == r][col].quantile(0.25) for r in runs_order]
             q75 = [df[df["run"] == r][col].quantile(0.75) for r in runs_order]
@@ -312,12 +341,31 @@ def plot_pareto_tradeoffs(df):
     df["no_fall_pct"] = df["no_fall"] * 100.0
     fig, axes = plt.subplots(1, 2, figsize=(13, 5))
 
+    offsets_left = {
+        "full": (-30, -16),
+        "full_dr": (8, 8),
+        "w_vel1": (8, 6),
+        "w_vel2": (8, -14),
+        "no_shaping": (8, 6),
+        "no_obs_norm": (-68, 8),
+    }
+    offsets_right = {
+        "full": (8, -4),
+        "full_dr": (8, 6),
+        "w_vel1": (8, 6),
+        "w_vel2": (8, -16),
+        "no_shaping": (8, 6),
+        "no_obs_norm": (-76, 6),
+    }
+
     specs = [
-        (axes[0], "no_fall_pct", "No-Fall Survival (%)", "Speed vs. Stability Trade-Off (Top-Right = Better)"),
-        (axes[1], "lat_drift",   "Mean Lateral Drift |y| (m)", "Speed vs. Straightness (Bottom-Right = Better)"),
+        (axes[0], "no_fall_pct", "No-Fall Survival (%)",
+         "Speed vs. Stability Trade-Off (Top-Right = Better)", offsets_left),
+        (axes[1], "lat_drift",   "Mean Lateral Drift |y| (m)",
+         "Speed vs. Straightness (Bottom-Right = Better)", offsets_right),
     ]
 
-    for ax, ycol, ylabel, title in specs:
+    for ax, ycol, ylabel, title, offsets in specs:
         for run_name in STYLE:
             sub = df[df["run"] == run_name]
             if sub.empty:
@@ -326,15 +374,19 @@ def plot_pareto_tradeoffs(df):
             ym, ys = sub[ycol].mean(), sub[ycol].std()
             color = STYLE[run_name]["color"]
 
+            hi = 100.0 if ycol == "no_fall_pct" else np.inf
+            yerr = clamp_yerr([ym], [ys], 0.0, hi)
+
             ax.errorbar(
-                xm, ym, xerr=xs, yerr=ys, fmt="o", markersize=9,
+                xm, ym, xerr=xs, yerr=yerr, fmt="o", markersize=9,
                 color=color, ecolor=color, elinewidth=1.4, capsize=4,
                 markeredgecolor="black", markeredgewidth=0.9,
                 label=STYLE[run_name]["label"],
             )
             ax.annotate(
                 run_name, (xm, ym), textcoords="offset points",
-                xytext=(8, 6), fontsize=9, fontweight="bold", color=color
+                xytext=offsets.get(run_name, (8, 6)),
+                fontsize=9, fontweight="bold", color=color
             )
 
         ax.set_xlabel("Mean Forward Velocity (m/s)")
@@ -342,7 +394,7 @@ def plot_pareto_tradeoffs(df):
         ax.set_title(title)
         ax.grid(True)
 
-    axes[0].set_ylim(-5, 110)
+    axes[0].set_ylim(-5, 108)
     axes[1].legend(loc="upper left", fontsize=8.5)
     plt.tight_layout()
     out = os.path.join(OUT_DIR, "fig4_pareto_tradeoffs.png")
@@ -379,6 +431,74 @@ def plot_ablation_learning_curves():
     print("saved", out)
 
 
+def plot_robustness_detailed(csv_path="robustness.csv"):
+    """2x3 publication figure: Survival (%) and Forward Speed across 3 perturbations."""
+    df = pd.read_csv(csv_path)
+    run_order = [r for r in ["full", "full_dr", "w_vel1", "no_shaping"] if r in df["run"].unique()]
+
+    sweeps = [
+        ("extra_mass",     "Added Trunk Payload (kg)",   0.0, (0.0, 3.0)),
+        ("push_vel",       "Lateral Push Impulse (m/s)", 0.0, None),
+        ("friction_scale", "Friction Multiplier",        1.0, (0.4, 1.2)),
+    ]
+
+    fig, axes = plt.subplots(2, 3, figsize=(15, 7.5), sharex="col")
+
+    for col_idx, (sweep, xlabel, nom_val, dr_range) in enumerate(sweeps):
+        sub = df[df["sweep"] == sweep]
+        for row_idx, (metric, ylabel, scale) in enumerate([
+            ("survival", "No-Fall Survival (%)", 100.0),
+            ("speed",    "Forward Velocity (m/s)", 1.0),
+        ]):
+            ax = axes[row_idx, col_idx]
+            if dr_range is not None:
+                ax.axvspan(
+                    dr_range[0], dr_range[1], color="#56B4E9", alpha=0.12,
+                    label="DR train range" if (row_idx == 0 and col_idx == 0) else None,
+                )
+            ax.axvline(nom_val, color="#444444", linestyle=":", linewidth=1.2)
+
+            for r in run_order:
+                rsub = sub[sub["run"] == r]
+                g = rsub.groupby("value")[metric].agg(["mean", "std"]).reset_index()
+                y = g["mean"] * scale
+                s = g["std"] * scale
+                color = STYLE[r]["color"]
+                ax.plot(
+                    g["value"], y, marker="o", linewidth=2.2, color=color,
+                    label=STYLE[r]["label"] if (row_idx == 0 and col_idx == 0) else None,
+                )
+                lo = np.clip(y - s, 0, 100) if scale == 100.0 else (y - s)
+                hi = np.clip(y + s, 0, 100) if scale == 100.0 else (y + s)
+                ax.fill_between(g["value"], lo, hi, color=color, alpha=0.18)
+
+            ax.grid(True)
+            if col_idx == 0:
+                ax.set_ylabel(ylabel)
+            if row_idx == 1:
+                ax.set_xlabel(xlabel)
+            if row_idx == 0:
+                ax.set_ylim(-5, 108)
+                ax.set_title(xlabel.split(" (")[0])
+
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    fig.legend(
+        handles, labels, loc="upper center", ncol=len(labels),
+        bbox_to_anchor=(0.5, 1.02), frameon=True,
+    )
+    fig.suptitle(
+        "Zero-Shot Robustness Evaluation (5 Seeds, Mean ± Std | Dotted = Nominal)",
+        fontsize=13,
+        fontweight="bold",
+        y=1.07,
+    )
+    plt.tight_layout()
+    out = os.path.join(OUT_DIR, "fig6_robustness.png")
+    plt.savefig(out)
+    plt.close()
+    print("saved", out)
+
+
 if __name__ == "__main__":
     os.makedirs(OUT_DIR, exist_ok=True)
     configure_matplotlib()
@@ -392,3 +512,6 @@ if __name__ == "__main__":
     plot_ablation_metrics(df_results)
     plot_pareto_tradeoffs(df_results)
     plot_ablation_learning_curves()
+
+    if os.path.exists("robustness.csv"):
+        plot_robustness_detailed("robustness.csv")
