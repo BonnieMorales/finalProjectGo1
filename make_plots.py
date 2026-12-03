@@ -647,11 +647,7 @@ if __name__ == "__main__":
     plot_ablation_learning_curves()
 
     plot_robustness_trajectories()
-    # Optional cleaner 2-policy version specifically for your DR slide:
-    plot_robustness_trajectories(
-        run_names=("full", "full_dr"),
-        out_name="fig7b_dr_vs_full_trajectories_2d.png",
-    )
+
 
     if os.path.exists("robustness.csv"):
         plot_robustness_detailed("robustness.csv")
