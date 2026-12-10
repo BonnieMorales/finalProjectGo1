@@ -1,6 +1,6 @@
 # Final Project ME561: Teaching Unitree Go1 how to walk
 
-Final Project presentation can be found here https://canva.link/go1-ppo-presentation-bonnie
+Final Project presentation can be found here: https://canva.link/go1-ppo-presentation and the project report is [ME561-Final-Project-Report.pdf](ME561-Final-Project-Report.pdf).
 
 ## Set up environment
 Create a virtual environment with Python 3.12 in Conda
