@@ -20,7 +20,7 @@ Training the main run for seed 0.
 python train.py  
 ```
 
-Training all 4 experiments for seeds [0,1,2]
+Training all 4 experiments for seeds [0,1,2,3,4]
 ```bash
 python train.py --all 
 ```
